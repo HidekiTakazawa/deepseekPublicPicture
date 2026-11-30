@@ -2,7 +2,6 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
-  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>中国語写真作文 - AI画像解析と作文添削で学ぶ中国語</title>
   <meta name="description" content="写真やイラストから中国語の単語・ピンイン・日本語訳を自動抽出し、作文添削や模範文で楽しく学べる日本人向け中国語学習Webアプリ。">
@@ -610,11 +609,25 @@
             <div v-if="activeTab === 'impressions'" class="tab-content">
               <div v-if="impressions && impressions.length > 0" style="display: flex; flex-direction: column; gap: 1rem; margin-bottom: 1.5rem; max-height: 400px; overflow-y: auto; padding-right: 0.5rem;">
                 <div v-for="(imp, idx) in impressions" :key="idx" style="background: var(--bg-card-subtle); padding: 1rem; border-radius: var(--radius-md); border-left: 4px solid var(--primary);">
-                  <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 0.4rem;">
-                    <strong style="font-size: 0.95rem; color: var(--text-main);">{{ imp.name }}</strong>
-                    <span style="font-size: 0.75rem; color: var(--text-muted);">{{ imp.date }}</span>
+                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.45rem; gap: 0.5rem;">
+                    <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
+                      <strong style="font-size: 0.95rem; color: var(--text-main);">{{ imp.name }}</strong>
+                      <!-- 投稿者名の横に投稿写真を小さく表示（クリックで拡大） -->
+                      <img 
+                        v-if="getImpressionThumbUrl(imp)" 
+                        :src="getImpressionThumbUrl(imp)" 
+                        alt="感想の添付写真" 
+                        title="クリックして写真を拡大表示"
+                        @click="openEnlargedImage(imp)"
+                        @error="handleImpressionImageError(imp, $event)"
+                        style="width: 44px; height: 44px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border-color); cursor: zoom-in; box-shadow: 0 1px 4px rgba(0,0,0,0.14); transition: transform 0.15s ease;"
+                        onmouseover="this.style.transform='scale(1.08)'"
+                        onmouseout="this.style.transform='scale(1)'"
+                      >
+                    </div>
+                    <span style="font-size: 0.75rem; color: var(--text-muted); white-space: nowrap;">{{ imp.date }}</span>
                   </div>
-                  <p style="font-size: 0.9rem; line-height: 1.5; color: var(--text-main); white-space: pre-wrap;">{{ imp.text }}</p>
+                  <p v-if="imp.text" style="font-size: 0.9rem; line-height: 1.5; color: var(--text-main); white-space: pre-wrap; margin: 0;">{{ imp.text }}</p>
                 </div>
               </div>
               <div v-else class="empty-state" style="margin-bottom: 1.5rem;">
@@ -632,11 +645,45 @@
                   rows="3" 
                   style="min-height: 80px; margin-bottom: 0.75rem;">
                 </textarea>
-                <div style="text-align: right;">
+
+                <input type="file" ref="impressionFileInput" @change="handleImpressionFileChange" accept="image/*" class="hidden">
+
+                <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem;">
+                  <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
+                    <button 
+                      type="button"
+                      @click="$refs.impressionFileInput.click()" 
+                      class="btn btn-outline" 
+                      style="padding: 0.4rem 0.8rem; font-size: 0.83rem;">
+                      📷 {{ newImpressionImage ? '写真を変更' : '写真を添付' }}
+                    </button>
+
+                    <!-- 添付写真の送信前プレビュー -->
+                    <div v-if="newImpressionImage" style="display: flex; align-items: center; gap: 0.45rem; background: var(--bg-card-subtle); padding: 0.25rem 0.5rem; border-radius: 8px; border: 1px solid var(--border-color);">
+                      <img 
+                        :src="newImpressionImage.previewUrl" 
+                        alt="添付プレビュー" 
+                        title="クリックして拡大確認"
+                        @click="openEnlargedImage({ localPreviewUrl: newImpressionImage.previewUrl, name: nickname || '名無しさん', date: 'プレビュー' })"
+                        style="width: 36px; height: 36px; object-fit: cover; border-radius: 5px; cursor: zoom-in; border: 1px solid var(--border-color);"
+                      >
+                      <span style="font-size: 0.78rem; color: var(--text-muted); max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                        {{ newImpressionImage.name }}
+                      </span>
+                      <button 
+                        type="button" 
+                        @click="clearImpressionImage" 
+                        title="添付写真を取り消す"
+                        style="background: none; border: none; color: var(--danger); cursor: pointer; font-size: 0.9rem; padding: 0 0.2rem; line-height: 1;">
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+
                   <button 
                     @click="submitImpression" 
                     class="btn btn-accent" 
-                    :disabled="isSubmittingImpression || !newImpression.trim()"
+                    :disabled="isSubmittingImpression || (!newImpression.trim() && !newImpressionImage)"
                     style="padding: 0.45rem 1rem; font-size: 0.9rem;">
                     <span v-if="isSubmittingImpression">送信中...</span>
                     <span v-else>送信する</span>
@@ -777,6 +824,32 @@
       </div>
     </div>
 
+    <!-- 感想の投稿写真 拡大表示モーダル (Lightbox) -->
+    <div v-if="enlargedImage" class="modal-backdrop" style="z-index: 100005;" @click.self="closeEnlargedImage">
+      <div class="modal-dialog" style="max-width: 860px; width: auto; min-width: 300px;">
+        <div class="modal-header">
+          <h3 style="font-size: 1rem; font-weight: 700; display: flex; align-items: center; gap: 0.5rem; margin: 0;">
+            <span>📷</span>
+            <span>{{ enlargedImage.name || '投稿写真' }}</span>
+            <span v-if="enlargedImage.date" style="font-size: 0.78rem; color: var(--text-muted); font-weight: 400;">({{ enlargedImage.date }})</span>
+          </h3>
+          <button @click="closeEnlargedImage" class="btn-icon" style="border: none;" title="閉じる">✕</button>
+        </div>
+        <div class="modal-body" style="display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(15, 23, 42, 0.04); padding: 1rem;">
+          <img 
+            :src="enlargedImage.url" 
+            alt="拡大写真" 
+            @error="handleEnlargedImageError"
+            style="max-width: 100%; max-height: 72vh; object-fit: contain; border-radius: 8px; box-shadow: 0 8px 25px rgba(0, 0, 0, 0.2);"
+          >
+          <p v-if="enlargedImage.text" style="margin-top: 0.85rem; margin-bottom: 0; font-size: 0.9rem; color: var(--text-main); text-align: center; white-space: pre-wrap; max-width: 680px;">{{ enlargedImage.text }}</p>
+        </div>
+        <div class="modal-footer">
+          <button @click="closeEnlargedImage" class="btn btn-outline">閉じる</button>
+        </div>
+      </div>
+    </div>
+
     <!-- トースト通知コンテナ -->
     <div class="toast-container" style="z-index: 9999999;">
       <div 
@@ -791,7 +864,7 @@
   </div>
 
   <!-- アプリ設定ファイル -->
-  <script src="js/config.js?v=11"></script>
+  <script src="js/config.js?v=12"></script>
   <!-- アプリメインスクリプト -->
   <script src="js/app.js?v=12"></script>
 </body>
