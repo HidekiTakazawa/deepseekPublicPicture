@@ -119,9 +119,139 @@ createApp({
     const enlargedImage = ref(null); // { url, fileId, name, date, text }
 
     // UIタブ
-    const activeTab = ref('words'); // 'words' | 'model' | 'correction' | 'impressions'
+    const activeTab = ref('words'); // 'words' | 'model' | 'correction' | 'impressions' | 'favorites'
     const modelLevel = ref('beginner'); // 'beginner' | 'intermediate'
     const essayTextarea = ref(null);
+
+    // お気に入り単語 & フラッシュカード状態 (localStorage保存)
+    const FAV_STORAGE_KEY = 'cn_photo_essay_favorite_words';
+    const loadFavoriteWords = () => {
+      try {
+        const raw = safeStorage.get(FAV_STORAGE_KEY, '[]');
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (e) {
+        return [];
+      }
+    };
+    const favoriteWords = ref(loadFavoriteWords());
+    const favViewMode = ref('list'); // 'list' | 'flashcard'
+    const flashcardDeck = ref([...favoriteWords.value]);
+    const flashcardIndex = ref(0);
+    const isFlashcardFlipped = ref(false);
+    const flashcardDirection = ref('cn-to-ja'); // 'cn-to-ja' | 'ja-to-cn'
+    const showFlashcardFrontPinyin = ref(false);
+
+    const saveFavoriteWordsToStorage = () => {
+      safeStorage.set(FAV_STORAGE_KEY, JSON.stringify(favoriteWords.value));
+    };
+
+    const isFavoriteWord = (wordStr) => {
+      if (!wordStr) return false;
+      return favoriteWords.value.some(item => item.word === wordStr);
+    };
+
+    const toggleFavoriteWord = (wordObj) => {
+      if (!wordObj || !wordObj.word) return;
+      const idx = favoriteWords.value.findIndex(item => item.word === wordObj.word);
+      if (idx !== -1) {
+        favoriteWords.value.splice(idx, 1);
+        saveFavoriteWordsToStorage();
+        showToast(`「${wordObj.word}」をお気に入りから解除しました`, 'info');
+
+        // フラッシュカードデッキからも同期削除
+        const deckIdx = flashcardDeck.value.findIndex(item => item.word === wordObj.word);
+        if (deckIdx !== -1) {
+          flashcardDeck.value.splice(deckIdx, 1);
+          if (flashcardIndex.value >= flashcardDeck.value.length) {
+            flashcardIndex.value = Math.max(0, flashcardDeck.value.length - 1);
+          }
+          isFlashcardFlipped.value = false;
+        }
+      } else {
+        const entry = {
+          word: wordObj.word,
+          pinyin: wordObj.pinyin || '',
+          pos: wordObj.pos || '',
+          meaning: wordObj.meaning || '',
+          example_cn: wordObj.example_cn || '',
+          example_pinyin: wordObj.example_pinyin || '',
+          example_ja: wordObj.example_ja || '',
+          addedAt: new Date().toISOString()
+        };
+        favoriteWords.value.unshift(entry);
+        saveFavoriteWordsToStorage();
+        flashcardDeck.value.push(entry);
+        showToast(`⭐「${wordObj.word}」をお気に入りに登録しました！`, 'success');
+      }
+    };
+
+    const clearAllFavoriteWords = () => {
+      if (!favoriteWords.value.length) return;
+      if (!confirm(`お気に入りに登録された全 ${favoriteWords.value.length} 語を削除しますか？`)) return;
+      favoriteWords.value = [];
+      flashcardDeck.value = [];
+      flashcardIndex.value = 0;
+      isFlashcardFlipped.value = false;
+      saveFavoriteWordsToStorage();
+      showToast('お気に入り単語をすべて削除しました', 'info');
+    };
+
+    const openFavoritesTab = (mode = 'list') => {
+      activeTab.value = 'favorites';
+      if (mode === 'flashcard') {
+        startFlashcards();
+      } else {
+        favViewMode.value = 'list';
+      }
+    };
+
+    const startFlashcards = () => {
+      favViewMode.value = 'flashcard';
+      flashcardDeck.value = [...favoriteWords.value];
+      flashcardIndex.value = 0;
+      isFlashcardFlipped.value = false;
+    };
+
+    const currentFlashcard = computed(() => {
+      if (!flashcardDeck.value || flashcardDeck.value.length === 0) return null;
+      const idx = Math.min(Math.max(0, flashcardIndex.value), flashcardDeck.value.length - 1);
+      return flashcardDeck.value[idx];
+    });
+
+    const flipFlashcard = () => {
+      isFlashcardFlipped.value = !isFlashcardFlipped.value;
+    };
+
+    const nextFlashcard = () => {
+      if (!flashcardDeck.value.length) return;
+      isFlashcardFlipped.value = false;
+      flashcardIndex.value = (flashcardIndex.value + 1) % flashcardDeck.value.length;
+    };
+
+    const prevFlashcard = () => {
+      if (!flashcardDeck.value.length) return;
+      isFlashcardFlipped.value = false;
+      flashcardIndex.value = (flashcardIndex.value - 1 + flashcardDeck.value.length) % flashcardDeck.value.length;
+    };
+
+    const shuffleFlashcards = () => {
+      if (flashcardDeck.value.length <= 1) return;
+      const arr = [...flashcardDeck.value];
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+      flashcardDeck.value = arr;
+      flashcardIndex.value = 0;
+      isFlashcardFlipped.value = false;
+      showToast('🔀 フラッシュカードの順番をシャッフルしました', 'info');
+    };
+
+    const toggleFlashcardDirection = () => {
+      flashcardDirection.value = flashcardDirection.value === 'cn-to-ja' ? 'ja-to-cn' : 'cn-to-ja';
+      isFlashcardFlipped.value = false;
+    };
 
     // トースト通知
     const toasts = ref([]);
@@ -1100,6 +1230,26 @@ createApp({
       handleImpressionImageError,
       handleEnlargedImageError,
       submitImpression,
+
+      // お気に入り単語 & フラッシュカード
+      favoriteWords,
+      favViewMode,
+      flashcardDeck,
+      flashcardIndex,
+      isFlashcardFlipped,
+      flashcardDirection,
+      showFlashcardFrontPinyin,
+      currentFlashcard,
+      isFavoriteWord,
+      toggleFavoriteWord,
+      clearAllFavoriteWords,
+      openFavoritesTab,
+      startFlashcards,
+      flipFlashcard,
+      nextFlashcard,
+      prevFlashcard,
+      shuffleFlashcards,
+      toggleFlashcardDirection,
 
       // UI
       activeTab,
